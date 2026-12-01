@@ -1,0 +1,49 @@
+# Backup settimanale di Conti, cifrato, conservato 90 giorni tra gli artefatti dell'esecuzione.
+# Il repository è pubblico: il file è cifrato con BACKUP_PASSPHRASE, senza la frase non si legge.
+# Si attiva da solo quando ci sono i tre secrets (Settings → Secrets and variables → Actions):
+#   BACKUP_EMAIL, BACKUP_PASSWORD  = le credenziali con cui entri nell'app
+#   BACKUP_PASSPHRASE              = una frase lunga che scegli tu (serve per aprire il backup)
+# Per aprirlo: openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in backup-conti-AAAA-MM-GG.json.enc -out backup.json
+name: Backup settimanale
+on:
+  schedule:
+    - cron: '17 3 * * 1'   # ogni lunedì verso le 4/5 del mattino (ora italiana)
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BACKUP_EMAIL: ${{ secrets.BACKUP_EMAIL }}
+      BACKUP_PASSWORD: ${{ secrets.BACKUP_PASSWORD }}
+      BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+    steps:
+      - name: Controlla la configurazione
+        id: chk
+        run: |
+          if [ -z "$BACKUP_EMAIL" ] || [ -z "$BACKUP_PASSWORD" ] || [ -z "$BACKUP_PASSPHRASE" ]; then
+            echo "::notice::Backup non configurato: aggiungi i secrets BACKUP_EMAIL, BACKUP_PASSWORD e BACKUP_PASSPHRASE."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.chk.outputs.ok == 'true'
+      - name: Scarica i dati
+        if: steps.chk.outputs.ok == 'true'
+        run: node scripts/backup.mjs "$RUNNER_TEMP/backup.json"
+      - name: Cifra
+        if: steps.chk.outputs.ok == 'true'
+        run: |
+          mkdir -p out
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -in "$RUNNER_TEMP/backup.json" -out "out/backup-conti-$(date -u +%F).json.enc" -pass env:BACKUP_PASSPHRASE
+          rm -f "$RUNNER_TEMP/backup.json"
+      - uses: actions/upload-artifact@v4
+        if: steps.chk.outputs.ok == 'true'
+        with:
+          name: backup-conti-${{ github.run_number }}
+          path: out/*.enc
+          retention-days: 90
+          if-no-files-found: error

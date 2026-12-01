@@ -1,9 +1,9 @@
 // Conti — service worker: tiene i file dell'app sul telefono, così si apre anche senza rete.
 // I dati non passano di qui: vanno sempre a Supabase.
 // Quando aggiorni i file su GitHub, cambia VERSION per far scaricare la nuova versione.
-const VERSION = 'conti-v25';
+const VERSION = 'conti-v27';
 const SHELL = [
-  './', 'index.html', 'store.js', 'config.js', 'manifest.webmanifest',
+  './', 'index.html', 'app.css', 'app.js', 'store.js', 'config.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
   'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js',
 ];
