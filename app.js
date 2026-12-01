@@ -80,7 +80,7 @@
     if(!ALLCATS.some(c=>c.id==='libere')) ALLCATS.push({id:'libere', nome:'Spese libere', desc:'', g:'spesa', colore:'purple'});
     CATS = ALLCATS.filter(c=>!c.archiviata);
     refreshNM(true);
-    CONTI =(st.conti||[]).map(c=>({...c, w:c.dove||'', col:colVar(c.colore), goal:Number(c.obiettivo)>0}));
+    CONTI =(st.conti||[]).map(c=>({...c, w:c.dove||'', col:colVar(c.colore), goal:Number(c.obiettivo)>0, inv: c.investimento!==undefined ? !!c.investimento : /\b(pac|etf|invest)/i.test(c.id+' '+c.nome)}));
     VOCI = Array.isArray(st.voci) && st.voci.length ? st.voci.slice() : DEFAULT_VOCI.slice();
     ENTRATE = ENTRATE_BASE.map(e=>e.id==='rimborso'?{...e, nome:`Rimborso da ${shareName().toLowerCase()}`}:e).filter(e=>e.id!=='rimborso' || sharing() || S.movs.some(m=>m.categoria==='rimborso'));
   }
@@ -137,7 +137,7 @@
   const sum = a => a.reduce((s,m)=>s+(m.importo||0),0);
 
   // ---------- state ----------
-  const S = { month: mk(todayISO()), tab:'mese', metric:'libere', movs:[], ric:[], piano:null, saldi:null, movReady:false, ricReady:false, canWrite:true, edit:null, editRic:null, tipo:'uscita' };
+  const S = { month: mk(todayISO()), tab:'mese', metric:'libere', movs:[], ric:[], piano:null, saldi:null, basi:undefined, movReady:false, ricReady:false, canWrite:true, edit:null, editRic:null, tipo:'uscita' };
   let db=null;
   const status = (m,err) => { const s=$('status'); s.hidden=!m; s.textContent=m||''; s.classList.toggle('err',!!err); };
   const budgetRaw = id => S.piano&&S.piano.budget ? Number(S.piano.budget[id]||0) : 0;
@@ -248,6 +248,7 @@
     libere: ['Cosa sono le spese libere', 'È quanto puoi ancora spendere questo mese per tutto il resto: uscite, spesa, svago. Lo stipendio meno affitto, bollette, spese fisse e risparmi. Se diventa rosso, hai speso più del previsto.'],
     fisse: ['Come funzionano le spese fisse', 'Spuntane una quando la paghi: finisce tra i movimenti e il saldo del conto scende da solo. Toccane il nome per cambiare l\'importo solo per questo mese, o per saltarla.'],
     gesti: ['Scorciatoie', ()=> TOUCH ? 'Scorri una riga a sinistra per eliminarla. Scorri di lato sulla pagina per cambiare mese. Per spostare soldi tra i tuoi conti usa + e poi Trasferimento: non conta come spesa.' : 'Cambia mese con i tasti ← → o scorrendo di lato sul trackpad. Per spostare soldi tra i tuoi conti usa + e poi Trasferimento: non conta come spesa.'],
+    allinea: ['I saldi ora si calcolano da soli', 'Partono dai saldi che avevi e si muovono con ogni movimento. Una volta al mese tocca Allinea con la banca e scrivi i saldi veri: se qualcosa non torna, registro la differenza e vedi quanto ti è sfuggito. Per il PAC la differenza è il rendimento.'],
     nm: ['Cosa vuol dire accantonare', 'Mettere da parte ogni mese una piccola quota: quando arriva la spesa, ad esempio il bollo a marzo, i soldi ci sono già e quel mese non va in rosso.'],
   };
   let TIPS_LOCAL={}; try{ TIPS_LOCAL=JSON.parse(localStorage.getItem('conti-tips')||'{}'); }catch(e){}
@@ -255,7 +256,7 @@
   async function tipDone(id){ TIPS_LOCAL[id]=1; try{ localStorage.setItem('conti-tips', JSON.stringify(TIPS_LOCAL)); }catch(e){} renderTips();
     if(db && S.canWrite){ try{ await saveStructure({...ST, tips:{...(ST.tips||{}), [id]:true}}); }catch(e){} } }
   function renderTips(){ document.querySelectorAll('[data-tip]').forEach(box=>{ const id=box.dataset.tip, tp=TIPS[id];
-    const show = !!tp && S.ready && S.hasStruct && !tipSeen(id) && (id!=='nm' || S.ric.some(r=>r.categoria===NM)) && (id!=='fisse' || dueIn(S.month).length>0) && (id!=='libere' || !!S.piano);
+    const show = !!tp && S.ready && S.hasStruct && !tipSeen(id) && (id!=='nm' || S.ric.some(r=>r.categoria===NM)) && (id!=='fisse' || dueIn(S.month).length>0) && (id!=='libere' || !!S.piano) && (id!=='allinea' || !!S.basi);
     box.hidden=!show; if(!show || box.childElementCount) return;
     box.append(el('span',{class:'ti'}, ico('lightbulb',16)), el('div',{}, el('b',{text:tp[0]}), el('p',{text: typeof tp[1]==='function'?tp[1]():tp[1]})), el('button',{class:'ok2',type:'button',onclick:()=>tipDone(id)},'Ho capito')); }); }
   // ---- Impostazioni come su iPhone: lista di voci, ognuna apre la sua pagina ----
@@ -278,8 +279,8 @@
   document.addEventListener('keydown',e=>{ if(e.key==='Escape' && S.tab==='impostazioni' && S.set && !document.querySelector('.overlay.show')) showSet(null); });
   function render(){
     $('monthLabel').textContent = mLabel(S.month);
-    refreshNM(); migrateNM();
-    renderMese(); renderRecap(); renderConfronto(); renderRic(); renderAnn(); renderGoals(); renderStructureLists(); renderTips(); if(S.tab==='impostazioni' && !S.set) renderSetList();
+    refreshNM(); migrateNM(); migrateBasi();
+    renderMese(); renderRecap(); renderConfronto(); renderRic(); renderAnn(); renderGoals(); renderStructureLists(); renderTips(); applySaldi(); if(S.tab==='impostazioni' && !S.set) renderSetList();
   }
 
   // ---------- MESE ----------
@@ -369,7 +370,7 @@
     box.replaceChildren('In arrivo: ', ...items.flatMap((x,i)=>[i?' · ':'', el('b',{text:`${x.r.nome} ${fmt0(ricAmount(x.r,x.k))}`}), ` a ${MESI[Number(x.k.slice(5))-1]}`]));
   }
   function svgCheck(){ const s=sv('svg',{width:14,height:14,viewBox:'0 0 14 14','aria-hidden':'true'}); s.append(sv('path',{d:'M2.5 7.5 L5.6 10.5 L11.5 3.8',fill:'none','stroke-width':2.2,'stroke-linecap':'round','stroke-linejoin':'round',style:'stroke:currentColor'})); return s; }
-  const fixBody = (r,k,importo) => ({data:`${k}-${pad(Math.min(Number(r.giorno)||1,daysIn(k)))}`, mese:k, importo:r2(importo), tipo:'uscita', categoria:r.categoria, descrizione:r.nome, voce:r.voce||'', conto:(r.conto!==undefined?r.conto:defaultAcc()), metodo:(((CONTI.find(a=>a.id===(r.conto!==undefined?r.conto:defaultAcc()))||{}).contanti)?'contanti':'conto'), auto:true, ricorrente:r.id, creato:new Date().toISOString()});
+  const fixBody = (r,k,importo) => ({data:`${k}-${pad(Math.min(Number(r.giorno)||1,daysIn(k)))}`, mese:k, importo:r2(importo), tipo:'uscita', categoria:r.categoria, descrizione:r.nome, voce:r.voce||'', conto:(r.conto!==undefined?r.conto:defaultAcc()), metodo:(((CONTI.find(a=>a.id===(r.conto!==undefined?r.conto:defaultAcc()))||{}).contanti)?'contanti':'conto'), auto:true, ricorrente:r.id, ...(rispIds().includes(r.categoria)?{contoDest:destOf(ALLCATS.find(c=>c.id===r.categoria))}:{}), creato:new Date().toISOString()});
   async function toggleFix(r,k,done){
     if(!db||!S.canWrite) return;
     const key=r.id+k; if(busy.has(key)) return; busy.add(key); renderFix();
@@ -616,17 +617,23 @@
 
   // ---------- CONTI ----------
   function buildAccs(){ $('accs').replaceChildren(...(CONTI.length ? CONTI.map(c=>el('div',{class:'acc'}, el('div',{class:'head2'}, el('div',{class:'w',text:c.w||' '}), el('button',{class:'ed',onclick:()=>openAcc(c),text:'Modifica'})), el('div',{style:'font-weight:600',text:c.nome}),
-    el('div',{class:'bal num',id:'acc_'+c.id,text:'—'}),
+    el('div',{class:'bal num',id:'acc_'+c.id,text:'—'}), el('div',{class:'sub',id:'ai_'+c.id}),
     c.goal ? el('div',{class:'prog'}, el('i',{id:'gb_'+c.id,style:`background:${c.col}`})) : null, c.goal ? el('div',{class:'sub',id:'gt_'+c.id}) : null)) : [el('div',{class:'empty',text:'Nessun conto. Aggiungi il tuo conto corrente, i risparmi o i contanti.'})])); }
   const numIn = v => { if(v==null||v==='') return ''; const n=Number(v); if(isNaN(n)) return String(v); return Number.isInteger(n) ? String(n) : n.toFixed(2).replace('.',','); };
-  const accVals = () => Object.fromEntries(CONTI.map(c=>[c.id, r2(Number((S.saldi||{})[c.id])||0)]));
+  const accVals = () => balances();
+  const dLong = iso => new Date(iso.length>10?iso:iso+'T12:00:00').toLocaleDateString('it-IT',{day:'numeric',month:'long',year:'numeric'});
+  const signed = v => (v>0?'+':v<0?'−':'')+fmtS(Math.abs(v));
   function accTotals(){
     const v=accVals(); $('accTot').textContent=fmtS(Object.values(v).reduce((s,x)=>s+x,0));
     CONTI.filter(c=>c.goal).forEach(c=>{ const goal=Number(c.obiettivo)||0; const p=goal>0?Math.min(1,v[c.id]/goal):0;
       $('gb_'+c.id).style.width=(p*100)+'%'; $('gt_'+c.id).textContent = goal>0 ? (v[c.id]>=goal?`Obiettivo di ${fmtS0(goal)} raggiunto`:`${pctF.format(p)} di ${fmtS0(goal)} · mancano ${fmtS0(goal-v[c.id])}`) : 'Nessun obiettivo'; });
   }
-  function applySaldi(){ renderWallets(); const s=S.saldi||{}; CONTI.forEach(c=>{ const i=$('acc_'+c.id); if(i) i.textContent=fmtS(Number(s[c.id])||0); });
-    $('accUpd').textContent = s.aggiornato ? 'Aggiornati il '+new Date(s.aggiornato).toLocaleDateString('it-IT',{day:'numeric',month:'long',year:'numeric'}) : 'Inserisci i saldi attuali'; accTotals(); }
+  function applySaldi(){ renderWallets(); const b=balances();
+    CONTI.forEach(c=>{ const i=$('acc_'+c.id); if(i) i.textContent=fmtS(b[c.id]||0);
+      const x=$('ai_'+c.id); if(!x) return; const inv=invInfo(c,b[c.id]), last=rettOf(c.id)[0];
+      x.textContent = inv ? `Versati ${fmtS0(inv.vers)} · rendimento ${signed(inv.rend)}${inv.pct!=null && inv.vers>0?` (${inv.rend>=0?'+':'−'}${pctF.format(Math.abs(inv.pct))})`:''}` : last ? `Ultima differenza ${signed(last.importo)} il ${new Date(last.data+'T12:00:00').toLocaleDateString('it-IT',{day:'numeric',month:'short'})}` : ''; x.hidden=!x.textContent; });
+    const al = S.basi ? S.basi.allineato : (S.saldi||{}).aggiornato;
+    $('accUpd').textContent = S.basi ? (al ? 'Allineati con la banca il '+dLong(al) : 'Calcolati dai movimenti') : (al ? 'Aggiornati il '+dLong(al) : 'Inserisci i saldi attuali'); accTotals(); renderPat(); }
 
 
   // export
@@ -645,7 +652,7 @@
   $('expCsv').addEventListener('click',()=>{ const rows=live().slice().sort((a,b)=>a.data.localeCompare(b.data));
     const lines=['Data;Tipo;Categoria;Sottocategoria;Descrizione;Importo;Pagamento;Fissa;Parte divisa', ...rows.map(m=>[m.data, m.tipo==='entrata'?'Entrata':m.tipo==='trasferimento'?'Trasferimento':'Uscita', catName(m.categoria), m.voce||'', m.descrizione, (m.tipo==='entrata'?1:m.tipo==='trasferimento'?0:-1)*m.importo, m.metodo==='contanti'?'Contanti':'Carta o conto', m.auto?'sì':'', Number(m.quota)>0?String(m.quota).replace('.',','):''].map((v,i)=>i===5?String(v).replace('.',','):csvCell(v)).join(';'))];
     save(`movimenti-${todayISO()}.csv`, '﻿'+lines.join('\n')); });
-  $('expJson').addEventListener('click',()=>{ save(`backup-conti-${todayISO()}.json`, JSON.stringify({esportato:new Date().toISOString(), struttura:ST, piano:S.piano, saldi:S.saldi, obiettivi:S.goals, speseAutomatiche:S.ric, movimenti:S.movs}, null, 2)); });
+  $('expJson').addEventListener('click',()=>{ save(`backup-conti-${todayISO()}.json`, JSON.stringify({esportato:new Date().toISOString(), struttura:ST, piano:S.piano, saldi:S.saldi, basi:S.basi, obiettivi:S.goals, speseAutomatiche:S.ric, movimenti:S.movs}, null, 2)); });
 
   // ---------- IMPOSTAZIONI ----------
   // ---------- il tuo piano ----------
@@ -694,11 +701,12 @@
     return s;
   }
   function renderWallets(){
-    const box=$('wallets'), s=S.saldi||{};
+    const box=$('wallets'), b=balances(), al=S.basi ? S.basi.allineato : (S.saldi||{}).aggiornato;
     if(!CONTI.length){ $('wTot').textContent='—'; $('wUpd').textContent=''; box.replaceChildren(el('div',{class:'empty',text:'Crea i tuoi conti nella sezione Conti.'})); return; }
-    const vals=CONTI.map(c=>({c, v:Number(s[c.id])||0})); const tot=vals.reduce((a,x)=>a+x.v,0);
+    const vals=CONTI.map(c=>({c, v:b[c.id]||0})); const tot=vals.reduce((a,x)=>a+x.v,0);
     $('wTot').textContent=fmtS(tot);
-    $('wUpd').textContent = (s.aggiornato ? `Saldi aggiornati il ${new Date(s.aggiornato).toLocaleDateString('it-IT',{day:'numeric',month:'long'})} · ` : '') + 'si aggiornano da soli con i movimenti · tocca un conto per modificarlo';
+    const days = al ? Math.floor((Date.now()-Date.parse(al))/864e5) : null;
+    $('wUpd').textContent = 'Calcolati dai movimenti · ' + (al ? `allineati con la banca ${days<1?'oggi':days===1?'ieri':`${days} giorni fa`}` : 'non ancora allineati con la banca') + (days==null||days>31 ? ' · in Conti tocca Allinea con la banca' : '');
     box.replaceChildren(...vals.map(({c,v})=>{
       const goal = Number(c.obiettivo)||0;
       const pct = goal>0 ? v/goal : (tot>0 ? v/tot : 0);
@@ -709,14 +717,64 @@
     }));
   }
   $('wGo').addEventListener('click',()=>setTab('conti'));
-  let BAL=null;
-  function openBal(c){ BAL=c; $('bMsg').textContent=''; $('bTitle').textContent=c.nome; $('bInfo').textContent=c.w; $('bInp').value=numIn((S.saldi||{})[c.id]); openSheet('balSheet','bInp'); }
+  // ---- patrimonio mese per mese: saldi a fine mese (liquidità + investimenti), dagli stessi calcoli dei saldi ----
+  const PAT_COL = {liq:'var(--k-casa)', inv:'var(--k-pac)'};
+  function patSeries(){
+    if(!S.basi || !CONTI.length) return [];
+    const cur=mk(todayISO()), starts=[S.basi.dal ? mk(S.basi.dal) : cur, ...S.movs.map(m=>m.mese).filter(Boolean)].sort();
+    let k=starts[0] < shiftM(cur,-11) ? shiftM(cur,-11) : starts[0]; const out=[];
+    while(k<=cur){ const end = k===cur ? null : `${k}-${pad(daysIn(k))}`, b=balances(end); let liq=0, inv=0;
+      CONTI.forEach(c=>{ if(c.inv) inv+=b[c.id]||0; else liq+=b[c.id]||0; }); out.push({k, liq:r2(liq), inv:r2(inv), tot:r2(liq+inv)}); k=shiftM(k,1); }
+    return out;
+  }
+  function renderPat(){
+    const card=$('patCard'); if(!card) return; const data=patSeries(); card.hidden=!data.length; if(!data.length) return;
+    const last=data[data.length-1], hasInv=CONTI.some(c=>c.inv);
+    $('patSub').textContent = data.length>1 ? `Ultimi ${data.length} mesi, a fine mese` : 'Si riempie mese dopo mese';
+    const facts=[el('span',{},'Oggi ',el('b',{text:fmtS0(last.tot)}))];
+    const jan=data.find(d=>d.k===`${last.k.slice(0,4)}-01`), first=data[0];
+    const cmp=(lab,d)=>{ if(!d || d===last) return; const v=last.tot-d.tot; facts.push(el('span',{},lab+' ',el('b',{text:(v>=0?'+':'−')+fmtS0(Math.abs(v))}))); };
+    const prevYearEnd = jan ? data[data.indexOf(jan)-1] : null; if(prevYearEnd || data.length>2) cmp(prevYearEnd?'Da inizio anno':`Da ${mLabel(first.k).toLowerCase()}`, prevYearEnd||first);
+    if(data.length>1) cmp('Rispetto al mese scorso', data[data.length-2]);
+    $('patFacts').replaceChildren(...facts);
+    $('patLeg').replaceChildren(el('span',{}, el('i',{style:`background:${PAT_COL.liq}`}), 'Liquidità'), ...(hasInv?[el('span',{}, el('i',{style:`background:${PAT_COL.inv}`}), 'Investimenti')]:[]));
+    const box=$('patChart'), tip=$('patTip'); box.querySelectorAll('svg').forEach(x=>x.remove());
+    const W=Math.max(300, box.clientWidth||600), H=200, padL=4, padR=4, padT=26, padB=34;
+    const svg=sv('svg',{viewBox:`0 0 ${W} ${H}`,width:'100%',role:'img','aria-label':`Patrimonio a fine mese: oggi ${PRIV?'nascosto':fmt0(last.tot)}`});
+    const max=Math.max(1, ...data.map(d=>Math.max(0,d.liq)+Math.max(0,d.inv)))*1.1, y=v=>padT+(H-padT-padB)*(1-v/max), base=y(0);
+    [0.5,1].forEach(f=>svg.append(sv('line',{x1:padL,x2:W-padR,y1:y(max*f/1.1),y2:y(max*f/1.1),style:'stroke:var(--line)','stroke-width':1})));
+    svg.append(sv('line',{x1:padL,x2:W-padR,y1:base,y2:base,style:'stroke:var(--fill2)','stroke-width':1}));
+    const n=data.length, slot=(W-padL-padR)/n, bw=Math.min(36, slot*0.6);
+    const topRound=(x,yt,w,h,r)=>{ r=Math.min(r,w/2,h); return `M${x},${yt+h} L${x},${yt+r} Q${x},${yt} ${x+r},${yt} L${x+w-r},${yt} Q${x+w},${yt} ${x+w},${yt+r} L${x+w},${yt+h} Z`; };
+    data.forEach((d,i)=>{ const cx=padL+slot*i+slot/2, x0=cx-bw/2, sel=i===n-1, op=sel?1:.6;
+      const lh=base-y(Math.max(0,d.liq)), ih=base-y(Math.max(0,d.inv)), gap = lh>0&&ih>0 ? 2 : 0;
+      if(ih>0 && lh>0){ svg.append(sv('rect',{x:x0,y:base-lh,width:bw,height:lh,style:`fill:${PAT_COL.liq};opacity:${op}`})); svg.append(sv('path',{d:topRound(x0,base-lh-gap-ih,bw,ih,4),style:`fill:${PAT_COL.inv};opacity:${op}`})); }
+      else if(lh>0) svg.append(sv('path',{d:topRound(x0,base-lh,bw,lh,4),style:`fill:${PAT_COL.liq};opacity:${op}`}));
+      else if(ih>0) svg.append(sv('path',{d:topRound(x0,base-ih,bw,ih,4),style:`fill:${PAT_COL.inv};opacity:${op}`}));
+      if(sel){ const t=sv('text',{x:Math.min(W-padR-4,Math.max(padL+4,cx)),y:base-lh-ih-gap-7,'text-anchor':cx>W-40?'end':'middle',style:'fill:var(--ink);font-weight:600'}); t.textContent=fmtS0(d.tot); svg.append(t); }
+      const lab=sv('text',{x:cx,y:H-16,'text-anchor':'middle',style:`fill:${sel?'var(--ink)':'var(--muted)'};font-weight:${sel?600:400}`}); lab.textContent=mShort(d.k); svg.append(lab);
+      if(i===0||d.k.endsWith('-01')){ const yl=sv('text',{x:cx,y:H-3,'text-anchor':'middle',style:'fill:var(--muted);font-size:11px'}); yl.textContent=d.k.slice(0,4); svg.append(yl); }
+      const show=()=>{ tip.replaceChildren(el('span',{style:'color:var(--muted)',text:d.k===mk(todayISO())?'Oggi':`Fine ${mLabel(d.k).toLowerCase()}`}), el('b',{text:fmtS(d.tot)}), ...(hasInv?[el('span',{text:`Liquidità ${fmtS0(d.liq)} · Investimenti ${fmtS0(d.inv)}`})]:[]));
+        tip.style.left=Math.min(Math.max(cx/W*box.clientWidth,90),box.clientWidth-90)+'px'; tip.style.top=(y(Math.max(0,d.liq)+Math.max(0,d.inv)))/H*box.clientHeight+'px'; tip.style.opacity=1; };
+      const hit=sv('rect',{x:padL+slot*i,y:padT-10,width:slot,height:H-padT-padB+10,style:'fill:transparent;cursor:pointer'});
+      hit.addEventListener('mouseenter',show); hit.addEventListener('click',show); hit.addEventListener('mouseleave',()=>{ tip.style.opacity=0; });
+      svg.append(hit); });
+    box.prepend(svg);
+  }
+  // ---- allinea con la banca: scrivi i saldi veri, la differenza diventa una rettifica (o il rendimento, per gli investimenti) ----
+  function openAlign(){ $('bMsg').textContent=''; const b=balances();
+    $('bRows').replaceChildren(...CONTI.map(c=>el('div',{class:'fld'},
+      el('label',{for:'al_'+c.id}, el('span',{text:c.nome}), el('small',{text:`${c.inv?'Valore':'Saldo'} qui: ${fmtS(b[c.id]||0)}`})),
+      el('input',{id:'al_'+c.id,type:'text',inputmode:'decimal',autocomplete:'off',placeholder:c.inv?'Valore di oggi':'Saldo in banca'}))));
+    openSheet('balSheet', CONTI[0] ? 'al_'+CONTI[0].id : null); }
+  $('alignBtn').addEventListener('click',()=>{ if(!S.basi){ status('Sto ancora preparando i saldi: riprova tra un attimo.'); return; } openAlign(); });
   onSave('bSave', async ()=>{
-    const msg=$('bMsg'); if(!BAL||!guard(msg)) return; const v=parseAmt($('bInp').value);
-    if(isNaN(v)) return say(msg,'Scrivi un importo, ad esempio 1.250,00.',false);
-    $('bSave').disabled=true;
-    try{ await db.doc('impostazioni/saldi').set({...(S.saldi||{}), [BAL.id]:r2(v), aggiornato:new Date().toISOString()}); closeSheet('balSheet'); }
-    catch(e){ say(msg,'Non salvato. Riprova.',false); } finally{ $('bSave').disabled=false; }
+    const msg=$('bMsg'); if(!guard(msg)) return; const items=[];
+    for(const c of CONTI){ const raw=$('al_'+c.id).value.trim(); if(!raw) continue; const v=parseAmt(raw); if(isNaN(v)) return say(msg,`Controlla l'importo di ${c.nome}: ad esempio 1.250,00.`,false); items.push({conto:c.id, saldo:v}); }
+    if(!items.length) return say(msg,'Scrivi almeno un saldo.',false);
+    try{ const add=await addRettifiche(items); closeSheet('balSheet');
+      toast(add.length ? add.map(r=>{ const c=CONTI.find(x=>x.id===r.conto); return `${c.nome} ${signed(r.importo)}${c.inv?' di rendimento':''}`; }).join(' · ') : 'Tutto combacia con la banca'); }
+    catch(e){ say(msg,'Non salvato. Riprova.',false); }
   });
 
   // ---------- obiettivi ----------
@@ -819,10 +877,44 @@
     const src = explicit ? m.conto : (m.metodo==='contanti' ? cashId() : '');
     if(m.tipo==='trasferimento'){ add(m.conto, -amt); add(m.contoA, amt); return out; }
     if(m.tipo==='entrata') add(src, amt);
-    else { add(src, -amt); if(explicit){ const c=ALLCATS.find(x=>x.id===m.categoria); if(c && c.g==='risp') add(destOf(c), amt); } }
+    else { add(src, -amt); if(explicit){ const c=ALLCATS.find(x=>x.id===m.categoria); if(c && c.g==='risp') add(m.contoDest!==undefined ? m.contoDest : destOf(c), amt); } }
     return out;
   }
+  // ---- saldi calcolati: saldo di partenza + movimenti + differenze registrate allineando con la banca ----
+  // (prima di questa versione i saldi erano salvati a parte e aggiornati a ogni movimento: restano validi finché
+  //  non c'è il documento impostazioni/basi, che viene creato una volta sola da migrateBasi)
+  function movEffects(list, upTo){ const out={}; for(const m of list){ if(upTo && m.data>upTo) continue; const e=effects(m); for(const k in e) out[k]=(out[k]||0)+e[k]; } return out; }
+  function balances(upTo){
+    if(!S.basi){ const s=S.saldi||{}; return Object.fromEntries(CONTI.map(c=>[c.id, r2(Number(s[c.id])||0)])); }
+    const e=movEffects(S.movs, upTo), ini=S.basi.iniziali||{}, out={};
+    CONTI.forEach(c=>{ out[c.id]=(Number(ini[c.id])||0)+(e[c.id]||0); });
+    (S.basi.rettifiche||[]).forEach(r=>{ if(upTo && r.data>upTo) return; if(r.conto in out) out[r.conto]+=Number(r.importo)||0; });
+    for(const k in out) out[k]=r2(out[k]);
+    return out;
+  }
+  const rettOf = id => ((S.basi&&S.basi.rettifiche)||[]).filter(r=>r.conto===id).sort((a,b)=>b.data.localeCompare(a.data)||String(b.creato||'').localeCompare(String(a.creato||'')));
+  // investimenti: versato = quanto hai messo tu (base + versamenti registrati), rendimento = valore - versato
+  function invInfo(c, bal){ if(!c || !c.inv || !S.basi) return null;
+    const e=movEffects(S.movs)[c.id]||0, base = c.versatoBase!=null ? Number(c.versatoBase) : Number((S.basi.iniziali||{})[c.id])||0;
+    const vers=r2(base+e), rend=r2((bal!=null?bal:balances()[c.id])-vers); return {vers, rend, pct: vers>0 ? rend/vers : null}; }
+  async function addRettifiche(items){
+    const cur=balances(), today=todayISO(), now=new Date().toISOString(), add=[];
+    items.forEach(({conto,saldo},i)=>{ const d=r2(saldo-(cur[conto]||0)); if(Math.abs(d)>=0.005) add.push({id:Date.now().toString(36)+i+Math.random().toString(36).slice(2,6), conto, data:today, importo:d, saldo:r2(saldo), creato:now}); });
+    if(add.length) await db.doc('impostazioni/basi').set({...S.basi, rettifiche:[...((S.basi&&S.basi.rettifiche)||[]), ...add], allineato:now});
+    else await db.doc('impostazioni/basi').set({...S.basi, allineato:now});
+    return add;
+  }
+  let basiMigrating=false;
+  async function migrateBasi(){
+    if(basiMigrating || S.basi!==null || !db || !S.canWrite || !S.ready || !S.movReady || !S.hasStruct || db.pending()) return;
+    basiMigrating=true;
+    try{ const s=S.saldi||{}, e=movEffects(S.movs), ini={};
+      CONTI.forEach(c=>{ ini[c.id]=r2((Number(s[c.id])||0)-(e[c.id]||0)); });
+      await db.doc('impostazioni/basi').set({iniziali:ini, dal:todayISO(), rettifiche:[], allineato:s.aggiornato||'', creato:new Date().toISOString()}); }
+    catch(e){} finally{ basiMigrating=false; }
+  }
   async function applyEffects(oldM, newM){
+    if(S.basi) return; // saldi calcolati: niente da aggiornare a mano
     const a=effects(oldM), b=effects(newM), sd={...(S.saldi||{})}; let changed=false;
     new Set([...Object.keys(a),...Object.keys(b)]).forEach(id=>{ const d=r2((b[id]||0)-(a[id]||0)); if(d){ sd[id]=r2((Number(sd[id])||0)+d); changed=true; } });
     if(changed) await db.doc('impostazioni/saldi').set(sd);
@@ -904,7 +996,7 @@
     const split = S.tipo==='uscita' && !$('mSplitWrap').hidden && $('mSplit').checked; const quota = split ? parseAmt($('mQuota').value) : 0;
     if(split && !(quota>0 && quota<=imp)) return say(msg,'Scrivi la loro parte: più di zero e non oltre l\'importo.',false);
     const an=id=>(CONTI.find(a=>a.id===id)||{}).nome||'';
-    const body = tr ? { data, mese:mk(data), importo:r2(imp), tipo:'trasferimento', categoria:'trasferimento', descrizione:$('mDesc').value.trim()||`${an(da)} → ${an(aa)}`, voce:'', conto:da, contoA:aa, metodo:'conto', aBudget:false, quota:0, aggiornato:new Date().toISOString() } : { data, mese:mk(data), importo:r2(imp), tipo:S.tipo, categoria:cat, descrizione:$('mDesc').value.trim()||catName(cat), voce:(S.tipo==='uscita'&&cat==='libere')?$('mVoce').value:'', conto:$('mAcc').value, metodo:((CONTI.find(a=>a.id===$('mAcc').value)||{}).contanti?'contanti':'conto'), aBudget:(S.tipo==='entrata'&&!['stipendio','rimborso'].includes(cat))?$('mBudget').checked:false, quota: split ? r2(quota) : 0, aggiornato:new Date().toISOString() };
+    const body = tr ? { data, mese:mk(data), importo:r2(imp), tipo:'trasferimento', categoria:'trasferimento', descrizione:$('mDesc').value.trim()||`${an(da)} → ${an(aa)}`, voce:'', conto:da, contoA:aa, metodo:'conto', aBudget:false, quota:0, aggiornato:new Date().toISOString() } : { data, mese:mk(data), importo:r2(imp), tipo:S.tipo, categoria:cat, descrizione:$('mDesc').value.trim()||catName(cat), voce:(S.tipo==='uscita'&&cat==='libere')?$('mVoce').value:'', conto:$('mAcc').value, metodo:((CONTI.find(a=>a.id===$('mAcc').value)||{}).contanti?'contanti':'conto'), aBudget:(S.tipo==='entrata'&&!['stipendio','rimborso'].includes(cat))?$('mBudget').checked:false, quota: split ? r2(quota) : 0, ...(S.tipo==='uscita'&&rispIds().includes(cat)?{contoDest:destOf(ALLCATS.find(c=>c.id===cat))}:{}), aggiornato:new Date().toISOString() };
     $('mSave').disabled=true;
     try{
       if(S.edit){ const {id,...old}=S.edit; await db.collection('movimenti').doc(id).set({...old, ...body}); }
@@ -998,6 +1090,7 @@
   applySaldi(); applyPlan();
   const hashTab=(location.hash||'').slice(1); setTab(['mese','recap','confronto','conti','impostazioni'].includes(hashTab)?hashTab:'mese');
   let rz=null; try{ new ResizeObserver(()=>{ clearTimeout(rz); rz=setTimeout(()=>{ if(S.tab==='confronto') renderConfronto(); },120); }).observe($('chart')); }catch(e){}
+  try{ let rp=null; new ResizeObserver(()=>{ clearTimeout(rp); rp=setTimeout(()=>{ if(S.tab==='conti') renderPat(); },120); }).observe($('patChart')); }catch(e){}
 
   // ---------- quick edit of a fixed expense ----------
   let FX=null;
@@ -1170,23 +1263,37 @@
   let AE=null, aColor='blue';
   function openAcc(c){
     AE=c||null; $('aMsg').textContent=''; $('aTitle').textContent = c?'Modifica conto':'Nuovo conto';
-    $('aNome').value=c?c.nome:''; $('aDove').value=c?(c.dove||''):''; $('aSaldo').value=c?numIn((S.saldi||{})[c.id]):''; $('aGoal').value=c&&Number(c.obiettivo)>0?numIn(c.obiettivo):''; $('aCash').checked=!!(c&&c.contanti); $('aMain').checked = c ? (c.principale || (!CONTI.some(a=>a.principale) && defaultAcc()===c.id)) : !CONTI.length;
+    $('aNome').value=c?c.nome:''; $('aDove').value=c?(c.dove||''):''; $('aSaldo').value=c?numIn(balances()[c.id]):''; $('aInv').checked=!!(c&&c.inv); const inf=c?invInfo(c):null; $('aVers').value=inf?numIn(inf.vers):''; syncAcc(); renderRett(); $('aGoal').value=c&&Number(c.obiettivo)>0?numIn(c.obiettivo):''; $('aCash').checked=!!(c&&c.contanti); $('aMain').checked = c ? (c.principale || (!CONTI.some(a=>a.principale) && defaultAcc()===c.id)) : !CONTI.length;
     aColor = c ? (c.colore||'gray') : Object.keys(COLORS).find(k=>!CONTI.some(x=>x.colore===k)) || 'gray';
     swatches('aCol', aColor, k=>aColor=k); $('aDel').hidden=!c; $('aDel').textContent='Elimina'; $('aMore').open=false;
     openSheet('accSheet', c ? 'aSaldo' : 'aNome'); if(c && !TOUCH) setTimeout(()=>{ try{ $('aSaldo').select(); }catch(e){} },80);
   }
   $('accAdd').addEventListener('click',()=>openAcc(null));
+  function syncAcc(){ const inv=$('aInv').checked; $('aSaldoLb').textContent = inv ? 'Valore attuale (€)' : 'Saldo attuale (€)'; $('aVersWrap').hidden=!inv || !S.basi;
+    const h=$('aSaldoHint'); h.hidden = !AE || !S.basi; h.textContent = inv ? 'Quando cambi il valore, la differenza viene registrata come rendimento. I versamenti li segni come trasferimenti o con la categoria di risparmio.' : 'Il saldo si calcola dai movimenti. Se in banca vedi un importo diverso, scrivilo qui: la differenza viene registrata a parte, così sai quanto ti è sfuggito.'; }
+  $('aInv').addEventListener('change',syncAcc);
+  function renderRett(){ const list=AE&&S.basi ? rettOf(AE.id) : []; $('aRettWrap').hidden=!list.length;
+    $('aRett').replaceChildren(...list.slice(0,12).map(r=>{ let armed=false; const del=el('button',{type:'button',class:'btn sm dan'},'Elimina');
+      del.addEventListener('click',async()=>{ if(!armed){ armed=true; del.textContent='Conferma'; setTimeout(()=>{ armed=false; del.textContent='Elimina'; },3000); return; }
+        try{ await db.doc('impostazioni/basi').set({...S.basi, rettifiche:S.basi.rettifiche.filter(x=>x.id!==r.id)}); $('aSaldo').value=numIn(balances()[AE.id]); SNAP.accSheet=snapOf('accSheet'); renderRett(); }catch(e){ say($('aMsg'),'Non eliminata. Riprova.',false); } });
+      return el('div',{class:'rrow'}, el('span',{}, el('b',{class:'num',text:signed(r.importo)}), el('small',{text:` · ${new Date(r.data+'T12:00:00').toLocaleDateString('it-IT',{day:'numeric',month:'short',year:'numeric'})} · ${AE.inv?'valore':'saldo'} ${fmtS(r.saldo)}`})), del); })); }
   onSave('aSave', async ()=>{
     const m=$('aMsg'); if(!guard(m)) return; const nome=$('aNome').value.trim(); if(!nome) return say(m,'Dai un nome al conto.',false);
     const saldo=parseAmt($('aSaldo').value), goal=parseAmt($('aGoal').value), cash=$('aCash').checked, main=$('aMain').checked;
-    const data={nome, dove:$('aDove').value.trim(), colore:aColor, obiettivo:goal>0?r2(goal):0, contanti:cash, principale:main};
+    const inv=$('aInv').checked, vers=parseAmt($('aVers').value);
+    const data={nome, dove:$('aDove').value.trim(), colore:aColor, obiettivo:goal>0?r2(goal):0, contanti:cash, principale:main, investimento:inv};
     const id = AE ? AE.id : uniqueId(nome, CONTI.map(c=>c.id).concat(['aggiornato']));
     let list = AE ? ST.conti.map(c=>c.id===id?{...c,...data}:c) : [...(ST.conti||[]), {id, ...data}];
     if(cash) list = list.map(c=>c.id===id?c:{...c, contanti:false});
     if(main) list = list.map(c=>c.id===id?c:{...c, principale:false});
     try{
+      if(inv && S.basi && !isNaN(vers)){ const contrib=movEffects(S.movs)[id]||0; list=list.map(c=>c.id===id?{...c, versatoBase:r2(vers-contrib)}:c); }
       await saveStructure({...ST, conti:list});
-      if(!isNaN(saldo)) await db.doc('impostazioni/saldi').set({...(S.saldi||{}), [id]:r2(saldo), aggiornato:new Date().toISOString()});
+      if(!isNaN(saldo)){
+        if(!S.basi) await db.doc('impostazioni/saldi').set({...(S.saldi||{}), [id]:r2(saldo), aggiornato:new Date().toISOString()});
+        else if(!AE){ const e=movEffects(S.movs)[id]||0; await db.doc('impostazioni/basi').set({...S.basi, iniziali:{...(S.basi.iniziali||{}), [id]:r2(saldo-e)}}); }
+        else if(Math.abs(saldo-(balances()[id]||0))>=0.005){ const add=await addRettifiche([{conto:id, saldo}]); if(add[0]) toast(`${nome}: registrata una differenza di ${signed(add[0].importo)}${inv?' (rendimento)':''}`); }
+      }
       closeSheet('accSheet');
     }catch(e){ say(m,'Non salvato. Riprova.',false); }
   });
@@ -1195,7 +1302,7 @@
     const m=$('aMsg'); if(!AE||!guard(m)) return;
     if(!aDelArmed){ aDelArmed=true; $('aDel').textContent='Tocca di nuovo per eliminare'; setTimeout(()=>{ aDelArmed=false; $('aDel').textContent='Elimina'; },3000); return; }
     aDelArmed=false;
-    try{ await saveStructure({...ST, conti:ST.conti.filter(c=>c.id!==AE.id)}); const sd={...(S.saldi||{})}; delete sd[AE.id]; await db.doc('impostazioni/saldi').set(sd); closeSheet('accSheet'); }
+    try{ await saveStructure({...ST, conti:ST.conti.filter(c=>c.id!==AE.id)}); if(!S.basi){ const sd={...(S.saldi||{})}; delete sd[AE.id]; await db.doc('impostazioni/saldi').set(sd); } closeSheet('accSheet'); }
     catch(e){ say(m,'Non eliminato. Riprova.',false); }
   });
   // voci libere
@@ -1268,7 +1375,8 @@
     const acc = (ST.conti||[]).map(a=>a.id==='conto' ? {...a, nome:$('w2Nome').value.trim()||'Conto corrente', principale:true} : a);
     await saveStructure({...ST, nome, categorie:cats, conti:acc, setupDone:true});
     await db.doc('impostazioni/piano').set({stipendio:st, budget:{casa:r2(aff+net), bollette:bol, abbonamenti:abb, risparmio:risp}, inizio:k, libereAuto:true});
-    await db.doc('impostazioni/saldi').set({...(S.saldi||{}), conto:wv('w2Saldo'), contanti:wv('w2Cash'), aggiornato:now});
+    if(S.basi) await db.doc('impostazioni/basi').set({...S.basi, iniziali:{...(S.basi.iniziali||{}), conto:wv('w2Saldo'), contanti:wv('w2Cash')}, allineato:now});
+    else await db.doc('impostazioni/saldi').set({...(S.saldi||{}), conto:wv('w2Saldo'), contanti:wv('w2Cash'), aggiornato:now});
     const fx=[['Affitto',aff,'casa'],['Internet e telefono',net,'casa'],['Abbonamenti',abb,'abbonamenti']].filter(x=>x[1]>0);
     for(const [n,v,cat] of fx){ const body={nome:n, importo:v, categoria:cat, voce:'', giorno:1, ogniMesi:1, daMese:k, conto:'conto', attiva:true, creato:now};
       const ref=await db.collection('ricorrenti').add(body);
@@ -1346,6 +1454,7 @@
     db.collection('ricorrenti').onSnapshot(snap=>{ S.ric = snap.docs.map(d=>({id:d.id, ...d.data()})).filter(r=>r&&r.nome); S.ricReady=true; render(); });
     db.doc('impostazioni/piano').onSnapshot(s=>{ S.piano=s.exists?s.data():null; render(); applyPlan(); });
     db.doc('impostazioni/saldi').onSnapshot(s=>{ S.saldi=s.exists?s.data():null; applySaldi(); applyPlan(); });
+    db.doc('impostazioni/basi').onSnapshot(s=>{ S.basi=s.exists?s.data():null; applySaldi(); migrateBasi(); });
     db.doc('impostazioni/obiettivi').onSnapshot(s=>{ const d=s.exists?s.data():null; S.goals=d&&Array.isArray(d.lista)?d.lista:[]; renderGoals(); });
     db.doc('impostazioni/struttura').onSnapshot(s=>{ S.hasStruct=s.exists; if(s.exists) applyStructure(s.data()); else applyStructure(isLegacy()?legacyStructure(S.saldi):freshStructure()); ensureStructure(); maybeSetup(); });
     syncNow(true);

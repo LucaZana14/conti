@@ -454,3 +454,19 @@ img{max-width:100%}
 .gate .btn.pri{padding:14px;font-size:1rem;margin-top:4px}
 .gate code{font-size:0.7647rem;background:var(--fill);padding:2px 6px;border-radius:6px}
 .offline{background:var(--orange-bg);color:var(--orange)}
+/* saldi calcolati: allinea con la banca, differenze registrate, patrimonio */
+.algrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:12px;margin-top:4px}
+.algrid label{display:flex;flex-direction:column;gap:1px;font-weight:600}
+.algrid label small{font-weight:400;color:var(--muted);font-size:0.7647rem}
+.rrow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid var(--line)}
+.rrow:first-child{border-top:0}
+.rrow small{color:var(--muted);font-size:0.7647rem}
+.btn.sm{min-height:36px;padding:6px 12px;font-size:0.7647rem}
+.acc .sub:empty{display:none}
+.patchart .tip span{display:block}
+.recent{display:flex;gap:8px;overflow-x:auto;padding:2px 0 4px;margin:0 0 4px;scrollbar-width:none}
+.recent::-webkit-scrollbar{display:none}
+.recent button{flex:0 0 auto;display:flex;align-items:center;gap:6px;border:0;border-radius:999px;background:var(--fill);color:var(--ink);font:inherit;font-size:0.8235rem;padding:7px 12px 7px 7px;min-height:36px;cursor:pointer;max-width:240px}
+.recent button .pi{width:24px;height:24px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;color:var(--on,#fff);flex:0 0 auto}
+.recent button .tx{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.recent button b{font-weight:600;white-space:nowrap}

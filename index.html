@@ -162,11 +162,18 @@
   <section class="page" id="page-conti" data-page="conti" hidden>
     <div class="card">
       <div class="head"><h2>Saldi</h2><div class="btns"><span class="sub" id="accUpd">—</span><button class="btn" id="accAdd">Aggiungi conto</button></div></div>
+      <div class="tipcard in" data-tip="allinea" hidden></div>
       <div class="accs" id="accs"></div>
       <div class="total">
         <div><div class="cap">Totale</div><div class="v" id="accTot">—</div></div>
-        <div class="btns"><span class="sub">Per cambiare un saldo tocca Modifica</span></div>
+        <div class="btns"><button class="btn pri" id="alignBtn">Allinea con la banca</button></div>
       </div>
+    </div>
+    <div class="card" id="patCard">
+      <div class="head"><h2>Patrimonio</h2><span class="sub" id="patSub"></span></div>
+      <div class="facts" id="patFacts"></div>
+      <div class="chart patchart" id="patChart" style="min-height:200px;margin-top:10px"><div class="tip" id="patTip"></div></div>
+      <div class="legend" id="patLeg"></div>
     </div>
     <div class="card">
       <div class="head"><h2>Obiettivi di risparmio</h2><button class="btn" id="goalAdd">Aggiungi</button></div>
@@ -322,14 +329,18 @@
   <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="aTitle">
     <div class="sh-head"><h3 id="aTitle">Conto</h3><button class="close" data-close aria-label="Chiudi">✕</button></div>
     <div class="fgrid">
-      <div class="fld"><label for="aSaldo">Saldo attuale (€)</label><input id="aSaldo" type="text" inputmode="decimal" placeholder="0,00" autocomplete="off"></div>
+      <div class="fld"><label for="aSaldo" id="aSaldoLb">Saldo attuale (€)</label><input id="aSaldo" type="text" inputmode="decimal" placeholder="0,00" autocomplete="off"></div>
       <div class="fld"><label for="aNome">Nome</label><input id="aNome" type="text" maxlength="40" placeholder="Es. Conto Fineco" autocomplete="off"></div>
+      <div class="hint wide" id="aSaldoHint" hidden></div>
+      <div class="fld" id="aVersWrap" hidden><label for="aVers">Totale versato finora (€)</label><input id="aVers" type="text" inputmode="decimal" placeholder="Quanto hai messo tu, senza rendimento" autocomplete="off"></div>
     </div>
+    <div class="fld" id="aRettWrap" hidden><span class="lb">Differenze registrate</span><div class="list" id="aRett"></div></div>
     <details class="more" id="aMore"><summary><span>Altre opzioni<small>Obiettivo, colore, conto principale</small></span></summary><div class="in">
       <div class="fld"><label for="aDove">Dove si trova (facoltativo)</label><input id="aDove" type="text" maxlength="60" placeholder="Es. Banca, salvadanaio, app" autocomplete="off"></div>
       <div class="fld"><label for="aGoal">Obiettivo (€, facoltativo)</label><input id="aGoal" type="text" inputmode="decimal" placeholder="Nessuno" autocomplete="off"></div>
       <div class="fld"><span class="lb">Colore</span><div class="swatches" id="aCol"></div></div>
       <label class="sw-row" for="aMain"><span>Conto principale<small>Già selezionato quando aggiungi una spesa o un'entrata</small></span><input type="checkbox" class="tog" id="aMain"></label>
+      <label class="sw-row" for="aInv"><span>È un investimento<small>PAC, ETF, azioni: quando aggiorni il valore, la differenza è il rendimento</small></span><input type="checkbox" class="tog" id="aInv"></label>
       <label class="sw-row" for="aCash"><span>Sono i miei contanti<small>Le spese in contanti si riconoscono nei filtri e nell'export</small></span><input type="checkbox" class="tog" id="aCash"></label>
     </div></details>
     <div class="msg" id="aMsg" role="status" aria-live="polite"></div>
@@ -351,9 +362,9 @@
 <!-- quick balance sheet -->
 <div class="overlay" id="balSheet" hidden>
   <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="bTitle">
-    <div class="sh-head"><h3 id="bTitle">Saldo</h3><button class="close" data-close aria-label="Chiudi">✕</button></div>
-    <p class="prose" id="bInfo"></p>
-    <div class="fld"><label for="bInp">Saldo attuale (€)</label><input id="bInp" type="text" inputmode="decimal" autocomplete="off"></div>
+    <div class="sh-head"><h3 id="bTitle">Allinea con la banca</h3><button class="close" data-close aria-label="Chiudi">✕</button></div>
+    <p class="prose" id="bInfo">Scrivi i saldi che vedi adesso nelle app della banca. Dove sono diversi da quelli calcolati qui, registro la differenza: su un conto è una spesa o un'entrata che non avevi segnato, su un investimento è il rendimento. Lascia vuoto un conto per non toccarlo.</p>
+    <div class="algrid" id="bRows"></div>
     <div class="msg" id="bMsg" role="status" aria-live="polite"></div>
     <div class="sh-foot"><span style="flex:1"></span><button class="btn pri" id="bSave">Salva</button></div>
   </div>
