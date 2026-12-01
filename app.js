@@ -1316,7 +1316,9 @@
       if(a.length<8) return say(m,'La password deve avere almeno 8 caratteri.',false); if(a!==b) return say(m,'Le due password non coincidono.',false);
       $('pwSave').disabled=true; try{ const {error}=await client.auth.updateUser({password:a}); if(error) throw error; $('pw1').value=''; $('pw2').value=''; say(m,'Password cambiata.',true); }
       catch(e){ say(m, /same|different/i.test(e&&e.message||'') ? 'Scegli una password diversa da quella attuale.' : 'Non sono riuscito a cambiarla. Riprova.', false); } finally{ $('pwSave').disabled=false; } });
-    $('logoutBtn').addEventListener('click', async ()=>{ try{ for(let i=0;i<30 && db && db.saving && db.saving();i++) await new Promise(z=>setTimeout(z,100)); if(db) db.clearLocal(); await client.auth.signOut(); }catch(e){} location.reload(); });
+    $('logoutBtn').addEventListener('click', async ()=>{ try{ if(db && db.saving()){ await db.flush(); }
+      if(db && db.saving() && !confirm(`${db.pending()} modifiche non sono ancora arrivate al server (sei offline). Se esci adesso le perdi. Uscire comunque?`)) return;
+      if(db) db.clearLocal(); await client.auth.signOut(); }catch(e){} location.reload(); });
     client.auth.getSession().then(({data})=>{ if(data && data.session) start(data.session.user); else showGate(); }).catch(()=>showGate());
   }
 
@@ -1324,15 +1326,19 @@
   // chi aveva già dati prima di questo aggiornamento tiene le sue voci e i suoi conti
   const isLegacy = () => !!(S.piano || S.saldi || S.movs.length || S.ric.length);
   async function ensureStructure(){ if(!db || !S.ready || S.hasStruct || structWriting) return; structWriting=true; try{ await saveStructure(isLegacy()?legacyStructure(S.saldi):freshStructure()); }catch(e){} finally{ structWriting=false; } }
-  async function syncNow(silent){
+  // senza rete: si continua a usare l'app, le modifiche restano in coda sul telefono e partono appena torna la connessione
+  function queueStatus(q){ const s=$('status');
+    if(q.offline){ status(q.pending ? `Sei offline · ${q.pending} ${q.pending===1?'modifica salvata':'modifiche salvate'} sul telefono: le invio appena torna la rete.` : 'Sei offline: vedi i dati salvati sul telefono. Quello che inserisci parte appena torna la rete.'); s.classList.add('offline'); }
+    else if(s.classList.contains('offline')){ status(''); s.classList.remove('offline'); } }
+  async function syncNow(silent, full){
     if(!db) return;
-    try{ await db.refresh(); S.ready=true; ensureStructure(); render(); maybeSetup(); if(!silent) say($('accountMsg'),'Dati aggiornati.',true); if($('status').classList.contains('offline')) { status(''); $('status').classList.remove('offline'); } }
-    catch(e){ if(!db.hasData()){ status('Non riesco a raggiungere il database. Controlla la connessione.',true); } else { status('Sei offline: vedi i dati salvati sul telefono. Le modifiche non verranno salvate finché non torni online.'); $('status').classList.add('offline'); } }
+    try{ const r=await db.refresh(full?{full:true}:undefined); const first=!S.ready; S.ready=true; ensureStructure(); if(first || r.changed) render(); maybeSetup(); if(!silent) say($('accountMsg'),'Dati aggiornati.',true); queueStatus({offline:false, pending:db.pending()}); }
+    catch(e){ if(!db.hasData()){ status('Non riesco a raggiungere il database. Controlla la connessione.',true); } else queueStatus({offline:true, pending:db.pending()}); }
   }
   function start(user){
     if(started) return; started=true;
     $('gate').hidden=true; $('fab').hidden=false; document.querySelector('nav.dock').hidden=false; $('accEmail').textContent=user.email||'';
-    db = window.ContiStore.createStore(client, user.id, { onError: ()=>{ status('Una modifica non è stata salvata: controlla la connessione e riprova.', true); setTimeout(()=>{ if($('status').classList.contains('err')) status(''); },8000); } });
+    db = window.ContiStore.createStore(client, user.id, { onQueue: queueStatus, onError: ()=>{ status('Il server ha rifiutato una modifica, che è stata annullata. Se succede ancora, esci e rientra.', true); setTimeout(()=>{ if($('status').classList.contains('err')) status(''); },8000); } });
     db.collection('movimenti').onSnapshot(snap=>{
       S.movs = snap.docs.map(d=>({id:d.id, ...d.data()})).filter(m=>typeof m.data==='string'&&m.data.length>=10).map(m=>({...m, mese:m.mese||m.data.slice(0,7), importo:Number(m.importo)||0, descrizione:m.descrizione||catName(m.categoria)}));
       S.movReady=true; render();
@@ -1345,7 +1351,8 @@
     syncNow(true);
     document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') syncNow(true); });
     setInterval(()=>{ if(document.visibilityState==='visible') syncNow(true); }, 60000);
-    $('refreshBtn').addEventListener('click',()=>syncNow(false));
+    window.addEventListener('online',()=>syncNow(true));
+    $('refreshBtn').addEventListener('click',()=>syncNow(false,true));
   }
   // fogli: maniglia in alto e trascinamento verso il basso per chiudere (con conferma se ci sono modifiche)
   document.querySelectorAll('.overlay .sheet').forEach(sh=>{
