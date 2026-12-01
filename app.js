@@ -267,7 +267,7 @@
       {id:'divise', t:'Spese divise', ic:'users', col:'var(--k-bollette)', v:()=>sharing() ? `Con ${shareName()}` : 'Disattivate'} ],
     [ {id:'profilo', t:'Profilo', ic:'smile', col:'var(--k-casa)', v:()=>ST.nome||'—'},
       {id:'account', t:'Account', ic:'shield-check', col:'var(--k-other)', v:()=>$('accEmail').textContent||''},
-      {id:'dati', t:'Dati e backup', ic:'package', col:'var(--k-fondo)', v:()=>'Esporta, importa'} ] ];
+      {id:'dati', t:'Dati e backup', ic:'package', col:'var(--k-fondo)', v:()=>{ const n=daysAgo([lastBackup(),autoBackup()].sort().pop()); return n==null ? 'Backup mai fatto' : `Backup ${agoText(n)}`; }} ] ];
   function renderSetList(){ [['setG1',SETS[0]],['setG2',SETS[1]]].forEach(([gid,list])=>{ $(gid).replaceChildren(...list.map(x=>el('button',{class:'setrow',type:'button','data-open':x.id,onclick:()=>showSet(x.id)},
     el('span',{class:'ic',style:`background:${x.col};--on:${onOf(x.col)}`}, ico(x.ic,17)), el('span',{class:'nm',text:x.t}), el('span',{class:'val',text:x.v()})))); }); }
   function showSet(id){ S.set=id||null; $('setRoot').hidden=!!S.set; $('setBack').hidden=!S.set;
@@ -304,7 +304,7 @@
     $('tIn').textContent=fmtS(st.entrate); const cashIn=sum(st.inn.filter(m=>m.metodo==='contanti')); $('tInS').textContent = (has ? `Previsto ${fmtS0(S.piano.stipendio)}` : '—') + (cashIn>0?` · ${fmtS0(cashIn)} in contanti`:'');
     $('tOut').textContent=fmt(st.spese); const sb=CATS.filter(c=>c.g==='spesa').reduce((s,c)=>s+budget(c.id),0); $('tOutS').textContent = has ? `Previste ${fmt0(sb)}` : '—';
     $('tSave').textContent=fmt(st.risp); $('tSaveS').textContent = has ? `Previsti ${fmt0(CATS.filter(c=>c.g==='risp').reduce((a,c)=>a+budget(c.id),0))}` : '—';
-    renderStip(st); renderOwes(); renderFix(); renderBudget(st); renderMovs(st);
+    renderStip(st); renderOwes(); renderFix(); renderBudget(st); renderMovs(st); renderBackup();
   }
   function renderStip(st){
     const c=$('stipCard'); const real=r2(sum(st.inn.filter(m=>m.categoria==='stipendio')));
@@ -453,7 +453,7 @@
     const q=$('qText').value.trim().toLowerCase(), fc=qCat.value, all=$('qAll').checked, filtering=!!(q||fc||all);
     let base = all ? live() : st.list;
     if(fc) base=base.filter(m=> fc==='entrate'?m.tipo==='entrata' : fc==='trasf'?m.tipo==='trasferimento' : fc==='contanti'?m.metodo==='contanti' : fc==='divise'?Number(m.quota)>0 : fc.startsWith('v:')?(m.categoria==='libere'&&(m.voce||'Altro')===fc.slice(2)) : (m.tipo==='uscita'&&m.categoria===fc));
-    if(q) base=base.filter(m=>[m.descrizione,m.voce,catName(m.categoria)].join(' ').toLowerCase().includes(q));
+    if(q) base=base.filter(m=>[m.descrizione,m.voce,catName(m.categoria),numIn(m.importo),fmt(m.importo)].join(' ').toLowerCase().includes(q));
     const full=[...base].sort((a,b)=>b.data.localeCompare(a.data)||String(b.creato||'').localeCompare(String(a.creato||'')));
     const list = (S.movAll||filtering) ? full : full.slice(0,5);
     $('movFilters').hidden = !S.movAll && !filtering; $('movMore').hidden = S.movAll || filtering || full.length<=5; $('movMore').textContent = `Vedi tutti (${full.length}) e cerca`;
@@ -643,16 +643,31 @@
       const blob = new Blob([data],{type});
       let file=null; try{ file=new File([blob],filename,{type}); }catch(e){}
       const ios=/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
-      if(ios && file && navigator.canShare && navigator.canShare({files:[file]})){ await navigator.share({files:[file]}); say(m,'File pronto.',true); return; }
+      if(ios && file && navigator.canShare && navigator.canShare({files:[file]})){ await navigator.share({files:[file]}); say(m,'File pronto.',true); return true; }
       const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=filename; document.body.append(a); a.click();
-      setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },1500); say(m,'File scaricato.',true);
+      setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },1500); say(m,'File scaricato.',true); return true;
     }catch(e){ say(m, e && e.name==='AbortError' ? 'Annullato.' : 'Non sono riuscito a creare il file.', false); }
   }
   const csvCell = v => { const s=String(v??''); return /[;"\n]/.test(s) ? '"'+s.replace(/"/g,'""')+'"' : s; };
   $('expCsv').addEventListener('click',()=>{ const rows=live().slice().sort((a,b)=>a.data.localeCompare(b.data));
     const lines=['Data;Tipo;Categoria;Sottocategoria;Descrizione;Importo;Pagamento;Fissa;Parte divisa', ...rows.map(m=>[m.data, m.tipo==='entrata'?'Entrata':m.tipo==='trasferimento'?'Trasferimento':'Uscita', catName(m.categoria), m.voce||'', m.descrizione, (m.tipo==='entrata'?1:m.tipo==='trasferimento'?0:-1)*m.importo, m.metodo==='contanti'?'Contanti':'Carta o conto', m.auto?'sì':'', Number(m.quota)>0?String(m.quota).replace('.',','):''].map((v,i)=>i===5?String(v).replace('.',','):csvCell(v)).join(';'))];
     save(`movimenti-${todayISO()}.csv`, '﻿'+lines.join('\n')); });
-  $('expJson').addEventListener('click',()=>{ save(`backup-conti-${todayISO()}.json`, JSON.stringify({esportato:new Date().toISOString(), struttura:ST, piano:S.piano, saldi:S.saldi, basi:S.basi, obiettivi:S.goals, speseAutomatiche:S.ric, movimenti:S.movs}, null, 2)); });
+  // ---- promemoria backup: l'ultimo fatto a mano (da qualsiasi dispositivo) o quello automatico settimanale ----
+  const lsGet = k => { try{ return localStorage.getItem(k)||''; }catch(e){ return ''; } }, lsSet = (k,v) => { try{ localStorage.setItem(k,v); }catch(e){} };
+  const lastBackup = () => [lsGet('conti-backup'), ST.ultimoBackup||''].sort().pop();
+  const autoBackup = () => (S.bkAuto && S.bkAuto.ultimo) || '';
+  const daysAgo = iso => iso ? Math.floor((Date.now()-Date.parse(iso))/864e5) : null;
+  const agoText = n => n==null ? 'mai' : n<1 ? 'oggi' : n===1 ? 'ieri' : `${n} giorni fa`;
+  async function markBackup(){ const now=new Date().toISOString(); lsSet('conti-backup', now); if(db && S.canWrite && S.hasStruct){ try{ await saveStructure({...ST, ultimoBackup:now}); }catch(e){} } renderBackup(); }
+  function renderBackup(){
+    const man=daysAgo(lastBackup()), aut=daysAgo(autoBackup());
+    $('bkInfo').textContent = `Ultimo backup fatto da te: ${agoText(man)}.` + (aut!=null ? ` Backup automatico: ${agoText(aut)}.` : '');
+    const due = S.ready && S.movs.length>=10 && (man==null || man>30) && (aut==null || aut>10) && !(Date.parse(lsGet('conti-backup-snooze')||0) > Date.now());
+    $('bkCard').hidden=!due; if(due) $('bkText').textContent = man==null ? 'Non hai ancora salvato una copia dei tuoi dati. Ci vuole un tocco: il file finisce dove vuoi, ad esempio in iCloud Drive.' : `L'ultimo è di ${man} giorni fa. Salvane uno nuovo in File o iCloud Drive.`;
+  }
+  $('bkNow').addEventListener('click',()=>$('expJson').click());
+  $('bkLater').addEventListener('click',()=>{ lsSet('conti-backup-snooze', new Date(Date.now()+7*864e5).toISOString()); renderBackup(); });
+  $('expJson').addEventListener('click',async ()=>{ if(await save(`backup-conti-${todayISO()}.json`, JSON.stringify({esportato:new Date().toISOString(), struttura:ST, piano:S.piano, saldi:S.saldi, basi:S.basi, obiettivi:S.goals, speseAutomatiche:S.ric, movimenti:S.movs}, null, 2))) markBackup(); });
 
   // ---------- IMPOSTAZIONI ----------
   // ---------- il tuo piano ----------
@@ -1484,6 +1499,7 @@
     db.collection('ricorrenti').onSnapshot(snap=>{ S.ric = snap.docs.map(d=>({id:d.id, ...d.data()})).filter(r=>r&&r.nome); S.ricReady=true; render(); });
     db.doc('impostazioni/piano').onSnapshot(s=>{ S.piano=s.exists?s.data():null; render(); applyPlan(); });
     db.doc('impostazioni/saldi').onSnapshot(s=>{ S.saldi=s.exists?s.data():null; applySaldi(); applyPlan(); });
+    db.doc('impostazioni/backup').onSnapshot(s=>{ S.bkAuto=s.exists?s.data():null; renderBackup(); });
     db.doc('impostazioni/basi').onSnapshot(s=>{ S.basi=s.exists?s.data():null; applySaldi(); migrateBasi(); });
     db.doc('impostazioni/obiettivi').onSnapshot(s=>{ const d=s.exists?s.data():null; S.goals=d&&Array.isArray(d.lista)?d.lista:[]; renderGoals(); });
     db.doc('impostazioni/struttura').onSnapshot(s=>{ S.hasStruct=s.exists; if(s.exists) applyStructure(s.data()); else applyStructure(isLegacy()?legacyStructure(S.saldi):freshStructure()); ensureStructure(); maybeSetup(); });
