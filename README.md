@@ -16,6 +16,8 @@ Bilancio personale come web app (si installa su iPhone dalla schermata Home). Fi
 | `scripts/backup.mjs` + `.github/workflows/backup.yml` | backup settimanale cifrato |
 | `tests/` | prove automatiche con un finto Supabase |
 
+Le spese con data futura sono "in arrivo": compaiono nella lista ma toccano il saldo solo dal giorno della loro data.
+
 ## Come sono fatti i dati
 
 Una sola tabella, `documenti` (`user_id`, `collezione`, `id`, `dati` JSON, `aggiornato`), con tre collezioni:

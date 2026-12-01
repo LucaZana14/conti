@@ -432,12 +432,12 @@
     if(m.tipo==='trasferimento'){ const an=id=>(CONTI.find(a=>a.id===id)||{nome:'conto eliminato'}).nome;
       return el('button',{class:'row',onclick:()=>openMov(m),'aria-label':`Modifica ${m.descrizione}`},
         dotIco('arrow-left-right','var(--k-other)'),
-        el('span',{style:'min-width:0'}, el('div',{class:'t',text:m.descrizione}), el('div',{class:'s',text:`Trasferimento · ${an(m.conto)} → ${an(m.contoA)}`})),
+        el('span',{style:'min-width:0'}, el('div',{class:'t',text:m.descrizione}), el('div',{class:'s'}, `Trasferimento · ${an(m.conto)} → ${an(m.contoA)}`, isFuture(m)?el('span',{class:'badge',text:'In arrivo'}):null)),
         el('span',{class:'amt tr',text:fmtS(m.importo)})); }
     const sub=[catName(m.categoria), m.voce, m.metodo==='contanti'?'Contanti':'', m.aBudget?'Nel budget spese libere':'', Number(m.quota)>0?`Divisa · ${shareName().toLowerCase()} ${fmt(Number(m.quota))}`:''].filter(Boolean).join(' · ');
     return el('button',{class:'row',onclick:()=>openMov(m),'aria-label':`Modifica ${m.descrizione}`},
       dotIco(movIcon(m), catColor(m.categoria,m.tipo)),
-      el('span',{style:'min-width:0'}, el('div',{class:'t',text:m.descrizione}), el('div',{class:'s'}, sub, m.auto?el('span',{class:'badge',text:'Fissa'}):null)),
+      el('span',{style:'min-width:0'}, el('div',{class:'t',text:m.descrizione}), el('div',{class:'s'}, sub, m.auto?el('span',{class:'badge',text:'Fissa'}):null, isFuture(m)?el('span',{class:'badge',text:'In arrivo'}):null)),
       el('span',{class:'amt'+(isIn?' in':''),text:(isIn?'+':'−')+(isIn?fmtS(m.importo):fmt(m.importo)).replace('-','')}));
   }
   const qCat=$('qCat');
@@ -628,10 +628,11 @@
     CONTI.filter(c=>c.goal).forEach(c=>{ const goal=Number(c.obiettivo)||0; const p=goal>0?Math.min(1,v[c.id]/goal):0;
       $('gb_'+c.id).style.width=(p*100)+'%'; $('gt_'+c.id).textContent = goal>0 ? (v[c.id]>=goal?`Obiettivo di ${fmtS0(goal)} raggiunto`:`${pctF.format(p)} di ${fmtS0(goal)} · mancano ${fmtS0(goal-v[c.id])}`) : 'Nessun obiettivo'; });
   }
-  function applySaldi(){ renderWallets(); const b=balances();
+  function applySaldi(){ renderWallets(); const b=balances(), fe=S.basi?futureEffects():{};
     CONTI.forEach(c=>{ const i=$('acc_'+c.id); if(i) i.textContent=fmtS(b[c.id]||0);
       const x=$('ai_'+c.id); if(!x) return; const inv=invInfo(c,b[c.id]), last=rettOf(c.id)[0];
-      x.textContent = inv ? `Versati ${fmtS0(inv.vers)} · rendimento ${signed(inv.rend)}${inv.pct!=null && inv.vers>0?` (${inv.rend>=0?'+':'−'}${pctF.format(Math.abs(inv.pct))})`:''}` : last ? `Ultima differenza ${signed(last.importo)} il ${new Date(last.data+'T12:00:00').toLocaleDateString('it-IT',{day:'numeric',month:'short'})}` : ''; x.hidden=!x.textContent; });
+      const fut=(fe[c.id]||0), futT = Math.abs(fut)>=0.005 ? `In arrivo ${signed(r2(fut))}` : '';
+      x.textContent = [inv ? `Versati ${fmtS0(inv.vers)} · rendimento ${signed(inv.rend)}${inv.pct!=null && inv.vers>0?` (${inv.rend>=0?'+':'−'}${pctF.format(Math.abs(inv.pct))})`:''}` : last ? `Ultima differenza ${signed(last.importo)} il ${new Date(last.data+'T12:00:00').toLocaleDateString('it-IT',{day:'numeric',month:'short'})}` : '', futT].filter(Boolean).join(' · '); x.hidden=!x.textContent; });
     const al = S.basi ? S.basi.allineato : (S.saldi||{}).aggiornato;
     $('accUpd').textContent = S.basi ? (al ? 'Allineati con la banca il '+dLong(al) : 'Calcolati dai movimenti') : (al ? 'Aggiornati il '+dLong(al) : 'Inserisci i saldi attuali'); accTotals(); renderPat(); }
 
@@ -721,7 +722,8 @@
     const vals=CONTI.map(c=>({c, v:b[c.id]||0})); const tot=vals.reduce((a,x)=>a+x.v,0);
     $('wTot').textContent=fmtS(tot);
     const days = al ? Math.floor((Date.now()-Date.parse(al))/864e5) : null;
-    $('wUpd').textContent = 'Calcolati dai movimenti · ' + (al ? `allineati con la banca ${days<1?'oggi':days===1?'ieri':`${days} giorni fa`}` : 'non ancora allineati con la banca') + (days==null||days>31 ? ' · in Conti tocca Allinea con la banca' : '');
+    const fut=S.basi ? r2(Object.values(futureEffects()).reduce((a,x)=>a+x,0)) : 0, nf=S.basi ? S.movs.filter(m=>isFuture(m) && Object.keys(effects(m)).length).length : 0;
+    $('wUpd').textContent = (nf && Math.abs(fut)>=0.005 ? `In arrivo ${signed(fut)} (${nf} ${nf===1?'movimento':'movimenti'} con data futura) · ` : '') + 'Calcolati dai movimenti · ' + (al ? `allineati con la banca ${days<1?'oggi':days===1?'ieri':`${days} giorni fa`}` : 'non ancora allineati con la banca') + (days==null||days>31 ? ' · in Conti tocca Allinea con la banca' : '');
     box.replaceChildren(...vals.map(({c,v})=>{
       const goal = Number(c.obiettivo)||0;
       const pct = goal>0 ? v/goal : (tot>0 ? v/tot : 0);
@@ -899,7 +901,11 @@
   // (prima di questa versione i saldi erano salvati a parte e aggiornati a ogni movimento: restano validi finché
   //  non c'è il documento impostazioni/basi, che viene creato una volta sola da migrateBasi)
   function movEffects(list, upTo){ const out={}; for(const m of list){ if(upTo && m.data>upTo) continue; const e=effects(m); for(const k in e) out[k]=(out[k]||0)+e[k]; } return out; }
+  // le spese con data futura sono "in arrivo": toccano il saldo solo dal giorno dell'addebito
+  const isFuture = m => !!m && m.data > todayISO();
+  const futureEffects = () => movEffects(S.movs.filter(isFuture));
   function balances(upTo){
+    upTo = upTo || todayISO();
     if(!S.basi){ const s=S.saldi||{}; return Object.fromEntries(CONTI.map(c=>[c.id, r2(Number(s[c.id])||0)])); }
     const e=movEffects(S.movs, upTo), ini=S.basi.iniziali||{}, out={};
     CONTI.forEach(c=>{ out[c.id]=(Number(ini[c.id])||0)+(e[c.id]||0); });
@@ -910,7 +916,7 @@
   const rettOf = id => ((S.basi&&S.basi.rettifiche)||[]).filter(r=>r.conto===id).sort((a,b)=>b.data.localeCompare(a.data)||String(b.creato||'').localeCompare(String(a.creato||'')));
   // investimenti: versato = quanto hai messo tu (base + versamenti registrati), rendimento = valore - versato
   function invInfo(c, bal){ if(!c || !c.inv || !S.basi) return null;
-    const e=movEffects(S.movs)[c.id]||0, base = c.versatoBase!=null ? Number(c.versatoBase) : Number((S.basi.iniziali||{})[c.id])||0;
+    const e=movEffects(S.movs, todayISO())[c.id]||0, base = c.versatoBase!=null ? Number(c.versatoBase) : Number((S.basi.iniziali||{})[c.id])||0;
     const vers=r2(base+e), rend=r2((bal!=null?bal:balances()[c.id])-vers); return {vers, rend, pct: vers>0 ? rend/vers : null}; }
   async function addRettifiche(items){
     const cur=balances(), today=todayISO(), now=new Date().toISOString(), add=[];
@@ -923,7 +929,7 @@
   async function migrateBasi(){
     if(basiMigrating || S.basi!==null || !db || !S.canWrite || !S.ready || !S.movReady || !S.hasStruct || db.pending()) return;
     basiMigrating=true;
-    try{ const s=S.saldi||{}, e=movEffects(S.movs), ini={};
+    try{ const s=S.saldi||{}, e=movEffects(S.movs), ini={}; // il vecchio saldo comprendeva già tutti i movimenti, anche quelli con data futura
       CONTI.forEach(c=>{ ini[c.id]=r2((Number(s[c.id])||0)-(e[c.id]||0)); });
       await db.doc('impostazioni/basi').set({iniziali:ini, dal:todayISO(), rettifiche:[], allineato:s.aggiornato||'', creato:new Date().toISOString()}); }
     catch(e){} finally{ basiMigrating=false; }
@@ -1051,7 +1057,7 @@
         await db.collection('movimenti').doc(`auto_${rref.id}_${body.mese}`).set({...body, creato:new Date().toISOString(), auto:true, ricorrente:rref.id});
       } else { var newRef = await db.collection('movimenti').add({...body, creato:new Date().toISOString()}); }
       try{ await applyEffects(S.edit, body); }catch(e){ status('Movimento salvato, ma non ho aggiornato il saldo del conto: correggilo in Conti.',true); }
-      if(S.edit) toast('Modifiche salvate'); else if(newRef){ const ref=newRef, b=body; toast(`Aggiunta: ${b.descrizione} · ${b.tipo!=='uscita'?fmtS(b.importo):fmt(b.importo)}`, async ()=>{ await ref.delete(); await applyEffects(b,null); }); } else toast('Spesa fissa aggiunta e segnata come pagata');
+      if(S.edit) toast('Modifiche salvate'); else if(newRef){ const ref=newRef, b=body; toast(`Aggiunta: ${b.descrizione} · ${b.tipo!=='uscita'?fmtS(b.importo):fmt(b.importo)}${isFuture(b)?` · conta sul saldo dal ${new Date(b.data+'T12:00:00').toLocaleDateString('it-IT',{day:'numeric',month:'long'})}`:''}`, async ()=>{ await ref.delete(); await applyEffects(b,null); }); } else toast('Spesa fissa aggiunta e segnata come pagata');
       if(body.mese!==S.month){ S.month=body.mese; render(); }
       closeSheet('movSheet');
     }catch(e){ say(msg, e&&e.code==='quota_exceeded'?'Spazio esaurito: esporta un backup ed elimina qualche movimento vecchio.':'Non salvato. Controlla la connessione e riprova.', false); }
@@ -1332,11 +1338,11 @@
     if(cash) list = list.map(c=>c.id===id?c:{...c, contanti:false});
     if(main) list = list.map(c=>c.id===id?c:{...c, principale:false});
     try{
-      if(inv && S.basi && !isNaN(vers)){ const contrib=movEffects(S.movs)[id]||0; list=list.map(c=>c.id===id?{...c, versatoBase:r2(vers-contrib)}:c); }
+      if(inv && S.basi && !isNaN(vers)){ const contrib=movEffects(S.movs, todayISO())[id]||0; list=list.map(c=>c.id===id?{...c, versatoBase:r2(vers-contrib)}:c); }
       await saveStructure({...ST, conti:list});
       if(!isNaN(saldo)){
         if(!S.basi) await db.doc('impostazioni/saldi').set({...(S.saldi||{}), [id]:r2(saldo), aggiornato:new Date().toISOString()});
-        else if(!AE){ const e=movEffects(S.movs)[id]||0; await db.doc('impostazioni/basi').set({...S.basi, iniziali:{...(S.basi.iniziali||{}), [id]:r2(saldo-e)}}); }
+        else if(!AE){ const e=movEffects(S.movs, todayISO())[id]||0; await db.doc('impostazioni/basi').set({...S.basi, iniziali:{...(S.basi.iniziali||{}), [id]:r2(saldo-e)}}); }
         else if(Math.abs(saldo-(balances()[id]||0))>=0.005){ const add=await addRettifiche([{conto:id, saldo}]); if(add[0]) toast(`${nome}: registrata una differenza di ${signed(add[0].importo)}${inv?' (rendimento)':''}`); }
       }
       closeSheet('accSheet');
