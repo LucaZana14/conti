@@ -980,11 +980,41 @@
     $('mImp').value = m ? numIn(m.importo) : numIn(P.importo); $('mData').value = defDate; $('mDesc').value = m ? m.descrizione : (P.descrizione||'');
     $('mSplit').checked = !!(m && Number(m.quota)>0); $('mQuota').value = m && Number(m.quota)>0 ? numIn(m.quota) : '';
     $('mCat').value=''; if(t==='trasferimento'){ S.tipo='uscita'; fillMCat(); S.tipo=t; } else fillMCat(); fillTr(m&&t==='trasferimento'?m.conto:defaultAcc(), m&&t==='trasferimento'?m.contoA:''); if(P.categoria) $('mCat').value=P.categoria; if(m && t!=='trasferimento'){ $('mCat').value=m.categoria; if(m.voce) $('mVoce').value=m.voce; } accOptions($('mAcc'), m ? (m.conto!==undefined ? m.conto : (m.metodo==='contanti' ? cashId() : '')) : (P.metodo==='contanti' ? cashId() : defaultAcc())); $('mBudget').checked=!!(m&&m.aBudget);
+    if(P.voce && VOCI.includes(P.voce)) $('mVoce').value=P.voce;
+    if(!m && P.conto!==undefined && CONTI.some(a=>a.id===P.conto)){ if(t==='trasferimento'){ fillTr(P.conto, P.contoA||''); } else accOptions($('mAcc'), P.conto); }
     if(!m && !P.voce){ const last=live().filter(x=>x.categoria==='libere'&&x.voce&&VOCI.includes(x.voce)).sort((a,b)=>String(b.creato||b.data).localeCompare(String(a.creato||a.data)))[0]; $('mVoce').value = last ? last.voce : VOCI[0]; }
-    $('mMore').open = !!(m && (Number(m.quota)>0)); syncM(); updMSum();
+    $('mMore').open = !!(m && (Number(m.quota)>0)); syncM(); updMSum(); renderRecent(!m);
     openSheet('movSheet','mImp');
   }
   $('fab').addEventListener('click',()=>openMov(null));
+  // ---- inserimento rapido: i movimenti che ripeti più spesso (ultimi 90 giorni), un tocco e il foglio è compilato ----
+  function recentCombos(){
+    const since=new Date(Date.now()-90*864e5).toISOString().slice(0,10), g=new Map();
+    for(const m of live()){ if(m.auto || m.data<since || m.categoria==='rimborso') continue;
+      const k=[m.tipo,m.categoria,m.voce||'',normT(m.descrizione),m.conto||'',m.contoA||''].join('|'); const x=g.get(k);
+      if(!x) g.set(k,{m, n:1}); else { x.n++; if(String(m.creato||m.data)>String(x.m.creato||x.m.data)) x.m=m; } }
+    return [...g.values()].filter(x=>x.n>=2 || g.size<=6).sort((a,b)=>(b.n-a.n)||String(b.m.creato||b.m.data).localeCompare(String(a.m.creato||a.m.data))).slice(0,6).map(x=>x.m);
+  }
+  function renderRecent(show){ const box=$('mRecent'), list=show?recentCombos():[]; box.hidden=!list.length;
+    box.replaceChildren(...list.map(m=>{ const col=catColor(m.categoria,m.tipo);
+      return el('button',{type:'button','aria-label':`${m.descrizione}, ${fmt(m.importo)}: compila`,onclick:()=>{
+          openMov(null,{tipo:m.tipo, categoria:m.tipo==='trasferimento'?undefined:m.categoria, voce:m.voce, descrizione:m.descrizione, importo:m.importo, conto:m.conto, contoA:m.contoA});
+          if(m.tipo==='trasferimento') fillTr(m.conto, m.contoA); if(Number(m.quota)>0){ $('mSplit').checked=true; $('mQuota').value=numIn(m.quota); $('mMore').open=true; syncM(); }
+          updMSum(); $('mRecent').hidden=true; }},
+        el('span',{class:'pi',style:`background:${col};--on:${onOf(col)}`}, ico(movIcon(m),14)), el('span',{class:'tx',text:m.descrizione}), el('b',{class:'num',text:m.tipo==='uscita'?fmt(m.importo):fmtS(m.importo)})); })); }
+  // ---- link con i dati del movimento (es. da Comandi di iOS): ?nuovo=uscita&importo=12,50&desc=Pranzo&cat=libere&voce=Bar e caffè&conto=intesa ----
+  function linkPreset(){ let q; try{ q=new URLSearchParams(location.search); }catch(e){ return null; } if(!q.has('nuovo')) return null;
+    const tipo=['uscita','entrata','trasferimento'].includes(q.get('nuovo'))?q.get('nuovo'):'uscita', imp=parseAmt(q.get('importo')||'');
+    const P={tipo, importo: imp>0 ? r2(imp) : '', descrizione:q.get('desc')||q.get('descrizione')||''};
+    const cat=q.get('cat')||q.get('categoria'); if(cat){ const c=[...ALLCATS,...ENTRATE].find(x=>x.id===cat || normT(x.nome)===normT(cat)); if(c) P.categoria=c.id; }
+    const voce=q.get('voce'); if(voce){ const v=VOCI.find(x=>normT(x)===normT(voce)); if(v){ P.voce=v; if(!P.categoria && tipo==='uscita') P.categoria='libere'; } }
+    const acc=id=>{ if(!id) return undefined; const a=CONTI.find(x=>x.id===id || normT(x.nome)===normT(id)); return a?a.id:undefined; };
+    if(acc(q.get('conto'))) P.conto=acc(q.get('conto')); if(acc(q.get('a'))) P.contoA=acc(q.get('a'));
+    return P; }
+  let linkDone=false;
+  function openFromLink(){ if(linkDone || !S.ready || !S.hasStruct) return; linkDone=true; const P=linkPreset(); if(!P) return;
+    try{ history.replaceState(null,'',location.pathname+location.hash); }catch(e){}
+    setTab('mese'); setTimeout(()=>{ openMov(null,P); if(P.tipo==='trasferimento' && P.conto) fillTr(P.conto,P.contoA||''); updMSum(); },150); }
   onSave('mSave', async ()=>{
     const msg=$('mMsg'); if(!guard(msg)) return;
     const data=$('mData').value, imp=parseAmt($('mImp').value), cat=$('mCat').value;
@@ -1390,7 +1420,7 @@
   });
   $('wBack').addEventListener('click',()=>{ if(WS>1) wShow(WS-1); });
   onSave('wSkip', async ()=>{ try{ await saveStructure({...ST, setupDone:true}); }catch(e){} $('setup').hidden=true; goSet('piano'); });
-  function maybeSetup(){ if(S.ready && S.hasStruct && ST.setupDone===false && $('setup').hidden && !S.setupShown){ S.setupShown=true; $('setup').hidden=false; wShow(1); } }
+  function maybeSetup(){ if(S.ready && S.hasStruct && ST.setupDone===false && $('setup').hidden && !S.setupShown){ S.setupShown=true; $('setup').hidden=false; wShow(1); } else openFromLink(); }
 
   // ---------- Supabase: accesso e dati ----------
   $('impJson').addEventListener('click',()=>$('impFile').click());

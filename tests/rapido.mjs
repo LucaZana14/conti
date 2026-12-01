@@ -1,0 +1,30 @@
+// Inserimento rapido: movimenti recenti e link con i dati già compilati.
+import { chromium, serve, openApp, check, done, serverRows } from './helpers.mjs';
+import { seedRows } from './seed.mjs';
+const extra = seedRows();
+const caffe = (id, d) => ({ user_id: 'u1', collezione: 'movimenti', id, aggiornato: '2026-11-01T10:00:00.000Z', dati: { data: d, mese: d.slice(0, 7), tipo: 'uscita', categoria: 'libere', voce: 'Bar e caffè', importo: 1.2, descrizione: 'Caffè al bar', conto: 'contanti', metodo: 'contanti', creato: d + 'T08:00:00Z' } });
+extra.push(caffe('c1', '2026-11-20'), caffe('c2', '2026-11-21'), caffe('c3', '2026-11-22'));
+const srv = await serve(); const browser = await chromium.launch();
+let { page, errors, ctx } = await openApp(browser, srv.url, { seed: extra });
+await page.click('#fab'); await page.waitForSelector('#movSheet.show');
+check(await page.locator('#mRecent').isVisible(), 'recenti visibili nel nuovo movimento');
+const first = page.locator('#mRecent button').first();
+check(/Caffè al bar/.test(await first.textContent()), 'il più frequente è il primo');
+await first.click(); await page.waitForTimeout(150);
+check(await page.inputValue('#mImp') === '1,20' && await page.inputValue('#mDesc') === 'Caffè al bar', 'compilati importo e descrizione');
+check(await page.inputValue('#mVoce') === 'Bar e caffè' && await page.inputValue('#mAcc') === 'contanti', 'compilati sottocategoria e conto');
+await page.click('#mSave'); await page.waitForTimeout(300);
+const rows = await serverRows(page);
+check(rows.filter(r => r.dati && r.dati.descrizione === 'Caffè al bar').length === 4, 'salvato con un tocco in più');
+const errs1 = errors.length; await ctx.close();
+// link
+({ page, errors, ctx } = await openApp(browser, srv.url, { seed: seedRows(), hash: '' }));
+await page.goto(srv.url + 'index.html?nuovo=uscita&importo=12,50&desc=Pranzo&voce=ristoranti e cene&conto=Conto Intesa');
+await page.waitForSelector('#movSheet.show', { timeout: 4000 });
+check(await page.inputValue('#mImp') === '12,50' && await page.inputValue('#mDesc') === 'Pranzo', 'link: importo e descrizione');
+check(await page.inputValue('#mCat') === 'libere' && await page.inputValue('#mVoce') === 'Ristoranti e cene' && await page.inputValue('#mAcc') === 'intesa', 'link: categoria, sottocategoria e conto riconosciuti');
+check(!page.url().includes('nuovo='), 'link: indirizzo ripulito (non si riapre ricaricando)');
+await page.goto(srv.url + 'index.html?nuovo=trasferimento&importo=100&conto=intesa&a=imprevisti'); await page.waitForSelector('#movSheet.show', { timeout: 4000 });
+check(await page.inputValue('#mDa') === 'intesa' && await page.inputValue('#mA') === 'imprevisti', 'link: trasferimento con i due conti');
+check(errs1 + errors.length === 0, 'nessun errore in console' + (errors.length ? ': ' + errors.join(' | ') : ''));
+await ctx.close(); await browser.close(); srv.close(); done();
