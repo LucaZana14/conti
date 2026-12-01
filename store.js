@@ -18,6 +18,7 @@
   const COLLECTIONS = ['movimenti', 'ricorrenti', 'impostazioni'];
   const FULL_EVERY = 6 * 3600e3;     // sincronizzazione completa almeno ogni 6 ore
   const MARGIN = 5 * 60e3;           // riprende 5 minuti prima dell'ultimo aggiornamento visto (orologi non allineati)
+  const PAGE = 1000;                 // Supabase restituisce al massimo 1000 righe per richiesta: si scarica a pagine
   const TOMB = { _del: true };
   const isTomb = d => !!(d && d._del === true);
 
@@ -121,10 +122,14 @@
     async function refresh(o) {
       if (outbox.size) await flush();
       const full = (o && o.full) || !cursor || !loaded || Date.now() - lastFull > FULL_EVERY;
-      let q = client.from(TABLE).select('collezione,id,dati,aggiornato');
-      if (!full) q = q.gt('aggiornato', new Date(Date.parse(cursor) - MARGIN).toISOString());
-      const { data, error, status } = await q;
-      if (error) { if (retryable(error, status)) { offline = true; tellQueue(); } throw error; }
+      const since = full ? null : new Date(Date.parse(cursor) - MARGIN).toISOString(), data = [];
+      for (let from = 0; ; from += PAGE) {
+        let q = client.from(TABLE).select('collezione,id,dati,aggiornato');
+        if (since) q = q.gt('aggiornato', since);
+        const { data: page, error, status } = await q.order('collezione').order('id').range(from, from + PAGE - 1);
+        if (error) { if (retryable(error, status)) { offline = true; tellQueue(); } throw error; }
+        data.push(...(page || [])); if (!page || page.length < PAGE) break;
+      }
       offline = false;
       const rows = data || [], touched = new Set();
       if (full) { for (const k of server.keys()) touched.add(split(k)[0]); server.clear(); }

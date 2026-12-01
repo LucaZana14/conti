@@ -18,11 +18,15 @@
   function from(table) {
     return {
       select(cols) {
-        const filters = [];
+        const filters = []; let rng = null;
         const q = {
           gt(col, v) { filters.push(r => r[col] > v); return q; },
+          order() { return q; },
+          range(a, b) { rng = [a, b]; return q; },
           then(ok, ko) { F.calls.push({ op: 'select', filters: filters.length });
-            return result(() => load().filter(r => filters.every(f => f(r))).map(r => ({ ...r }))).then(ok, ko); },
+            const max = F.maxRows || 1000; // come Supabase: mai più di max_rows righe per richiesta
+            return result(() => { const all = load().filter(r => filters.every(f => f(r))).sort((x, y) => (x.collezione + '/' + x.id).localeCompare(y.collezione + '/' + y.id));
+              const [a, b] = rng || [0, all.length - 1]; return all.slice(a, Math.min(b + 1, a + max)).map(r => ({ ...r })); }).then(ok, ko); },
         };
         return q;
       },
